@@ -1,0 +1,3 @@
+#!/bin/bash
+source "/Users/edy/work/cpp-commandline-1/build/venv/bin/activate"
+python "/Users/edy/work/cpp-commandline-1/build/pdf_watermark.py" "$@"
