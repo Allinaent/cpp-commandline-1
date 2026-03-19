@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""
+PDF Watermark Tool - 为PDF文件添加文字水印
+
+用法示例:
+    # 单个文件，默认居中
+    pdf-watermark -i document.pdf -t "机密"
+
+    # 指定位置和透明度
+    pdf-watermark -i report.pdf -t "内部资料" -p bottom-right -a 0.3
+
+    # 批量处理
+    pdf-watermark -b -i "./*.pdf" -t "草稿" -p top-left
+"""
+
+import argparse
+import glob
+import os
+import sys
+from pathlib import Path
+
+try:
+    from pypdf import PdfReader, PdfWriter
+    from reportlab.pdfgen import canvas
+    from reportlab.lib.pagesizes import letter
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+except ImportError as e:
+    print(f"错误: 缺少必要的依赖包。请运行: pip install pypdf reportlab")
+    sys.exit(1)
+
+
+# 注册中文字体
+def register_chinese_font():
+    """尝试注册中文字体"""
+    # 常见的中文字体路径
+    font_paths = [
+        # macOS
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/System/Library/Fonts/Hiragino Sans GB.ttc",
+        "/Library/Fonts/Arial Unicode.ttf",
+        # Linux
+        "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        # Windows
+        "C:/Windows/Fonts/msyh.ttc",
+        "C:/Windows/Fonts/simhei.ttf",
+        "C:/Windows/Fonts/simsun.ttc",
+        "C:/Windows/Fonts/arial.ttf",
+    ]
+    
+    for font_path in font_paths:
+        if os.path.exists(font_path):
+            try:
+                pdfmetrics.registerFont(TTFont('ChineseFont', font_path))
+                return 'ChineseFont'
+            except:
+                continue
+    
+    # 如果找不到中文字体，使用默认的 Helvetica
+    return 'Helvetica'
+
+
+def create_watermark_pdf(text, position, alpha, font_name, output_path):
+    """
+    创建包含水印的PDF文件
+    
+    Args:
+        text: 水印文字
+        position: 位置 (center, top-left, top-right, bottom-left, bottom-right)
+        alpha: 透明度 (0.0-1.0)
+        font_name: 字体名称
+        output_path: 输出路径
+    """
+    c = canvas.Canvas(output_path, pagesize=letter)
+    width, height = letter
+    
+    # 设置透明度
+    c.setFillAlpha(alpha)
+    
+    # 设置字体和大小
+    font_size = 60
+    c.setFont(font_name, font_size)
+    
+    # 计算文字尺寸（近似值）
+    text_width = c.stringWidth(text, font_name, font_size)
+    text_height = font_size
+    
+    # 根据位置计算坐标
+    margin = 50  # 边距
+    
+    if position == 'center':
+        x = (width - text_width) / 2
+        y = (height - text_height) / 2
+    elif position == 'top-left':
+        x = margin
+        y = height - text_height - margin
+    elif position == 'top-right':
+        x = width - text_width - margin
+        y = height - text_height - margin
+    elif position == 'bottom-left':
+        x = margin
+        y = margin
+    elif position == 'bottom-right':
+        x = width - text_width - margin
+        y = margin
+    else:
+        # 默认居中
+        x = (width - text_width) / 2
+        y = (height - text_height) / 2
+    
+    # 保存当前状态
+    c.saveState()
+    
+    # 移动到中心点并旋转
+    center_x = width / 2
+    center_y = height / 2
+    c.translate(center_x, center_y)
+    c.rotate(45)  # 旋转45度
+    
+    # 绘制文字（相对于旋转后的坐标系）
+    c.setFillColorRGB(0.5, 0.5, 0.5)  # 灰色
+    c.drawString(-text_width/2, -text_height/2, text)
+    
+    # 恢复状态
+    c.restoreState()
+    
+    c.save()
+
+
+def add_watermark_to_pdf(input_path, output_path, watermark_path):
+    """
+    将水印添加到PDF文件中
+    
+    Args:
+        input_path: 输入PDF路径
+        output_path: 输出PDF路径
+        watermark_path: 水印PDF路径
+    """
+    # 读取原始PDF
+    reader = PdfReader(input_path)
+    writer = PdfWriter()
+    
+    # 读取水印PDF
+    watermark_reader = PdfReader(watermark_path)
+    watermark_page = watermark_reader.pages[0]
+    
+    # 为每一页添加水印
+    for page in reader.pages:
+        page.merge_page(watermark_page)
+        writer.add_page(page)
+    
+    # 保存输出
+    with open(output_path, 'wb') as output_file:
+        writer.write(output_file)
+
+
+def process_single_file(input_path, output_path, text, position, alpha, font_name):
+    """
+    处理单个PDF文件
+    
+    Args:
+        input_path: 输入PDF路径
+        output_path: 输出PDF路径
+        text: 水印文字
+        position: 位置
+        alpha: 透明度
+        font_name: 字体名称
+    
+    Returns:
+        bool: 是否成功
+    """
+    import tempfile
+    
+    try:
+        # 创建临时水印文件
+        with tempfile.NamedTemporaryFile(suffix='.pdf', delete=False) as tmp:
+            watermark_path = tmp.name
+        
+        # 创建水印
+        create_watermark_pdf(text, position, alpha, font_name, watermark_path)
+        
+        # 添加水印到PDF
+        add_watermark_to_pdf(input_path, output_path, watermark_path)
+        
+        # 删除临时文件
+        os.unlink(watermark_path)
+        
+        return True
+    except Exception as e:
+        print(f"处理文件时出错 {input_path}: {e}")
+        return False
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='PDF Watermark Tool - 为PDF文件添加文字水印',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='''
+使用示例:
+  # 单个文件，默认居中
+  pdf-watermark -i document.pdf -t "机密"
+
+  # 指定位置和透明度
+  pdf-watermark -i report.pdf -t "内部资料" -p bottom-right -a 0.3
+
+  # 批量处理
+  pdf-watermark -b -i "./*.pdf" -t "草稿" -p top-left
+        '''
+    )
+    
+    parser.add_argument('-i', '--input', required=True,
+                        help='输入PDF文件路径（必需）')
+    parser.add_argument('-o', '--output',
+                        help='输出PDF文件路径（可选，默认在原文件名后加_watermarked）')
+    parser.add_argument('-t', '--text', required=True,
+                        help='水印文字内容（必需）')
+    parser.add_argument('-p', '--position', default='center',
+                        choices=['center', 'top-left', 'top-right', 'bottom-left', 'bottom-right'],
+                        help='水印位置（默认center）')
+    parser.add_argument('-a', '--alpha', type=float, default=0.5,
+                        help='透明度（0.0完全透明-1.0完全不透明，默认0.5）')
+    parser.add_argument('-b', '--batch', action='store_true',
+                        help='批量模式，支持通配符如 ./*.pdf')
+    
+    args = parser.parse_args()
+    
+    # 验证透明度范围
+    if not 0.0 <= args.alpha <= 1.0:
+        print("错误: 透明度必须在0.0到1.0之间")
+        sys.exit(1)
+    
+    # 注册字体
+    font_name = register_chinese_font()
+    
+    if args.batch:
+        # 批量模式
+        pattern = args.input
+        files = glob.glob(pattern)
+        
+        if not files:
+            print(f"未找到匹配的文件: {pattern}")
+            sys.exit(1)
+        
+        # 过滤出PDF文件
+        pdf_files = [f for f in files if f.lower().endswith('.pdf')]
+        
+        if not pdf_files:
+            print(f"未找到PDF文件: {pattern}")
+            sys.exit(1)
+        
+        print(f"找到 {len(pdf_files)} 个PDF文件，开始处理...")
+        
+        success_count = 0
+        for input_file in pdf_files:
+            # 生成输出文件名
+            file_path = Path(input_file)
+            output_file = file_path.parent / f"{file_path.stem}_watermarked{file_path.suffix}"
+            
+            print(f"处理: {input_file} -> {output_file}")
+            
+            if process_single_file(input_file, str(output_file), args.text, args.position, args.alpha, font_name):
+                success_count += 1
+                print(f"  ✓ 完成")
+            else:
+                print(f"  ✗ 失败")
+        
+        print(f"\n处理完成: {success_count}/{len(pdf_files)} 个文件成功")
+    else:
+        # 单文件模式
+        input_file = args.input
+        
+        if not os.path.exists(input_file):
+            print(f"错误: 文件不存在: {input_file}")
+            sys.exit(1)
+        
+        if not input_file.lower().endswith('.pdf'):
+            print("错误: 输入文件必须是PDF格式")
+            sys.exit(1)
+        
+        # 确定输出路径
+        if args.output:
+            output_file = args.output
+        else:
+            file_path = Path(input_file)
+            output_file = file_path.parent / f"{file_path.stem}_watermarked{file_path.suffix}"
+        
+        print(f"处理: {input_file} -> {output_file}")
+        
+        if process_single_file(input_file, str(output_file), args.text, args.position, args.alpha, font_name):
+            print("✓ 完成")
+        else:
+            print("✗ 失败")
+            sys.exit(1)
+
+
+if __name__ == '__main__':
+    main()
